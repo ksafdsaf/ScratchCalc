@@ -73,13 +73,17 @@ struct CalcEngine {
 
         // 1. Try Date/Time calculation
         if let dtResult = DateTimeCalculator.evaluate(exprString) {
-            let fullCopy = assignedName != nil ? "\(assignedName!) = \(dtResult)" : "\(exprString) = \(dtResult)"
+            if case .duration(let seconds, _) = dtResult, let varName = assignedName {
+                variables[varName] = CalcValue(number: seconds, unit: "s")
+            }
+            let display = dtResult.displayText
+            let fullCopy = assignedName != nil ? "\(assignedName!) = \(display)" : "\(exprString) = \(display)"
             return EvaluationResult(
                 lineIndex: index,
                 rawLine: rawLine,
                 assignedVariableName: assignedName,
-                displayText: dtResult,
-                copyValue: dtResult,
+                displayText: display,
+                copyValue: display,
                 fullLineForCopy: fullCopy
             )
         }
@@ -134,7 +138,13 @@ struct CalcEngine {
         let toUnit = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !left.isEmpty, !toUnit.isEmpty else { return nil }
 
-        // 1. If left already evaluates to a unit-tagged value (e.g. "mony -> cny")
+        // 0. If left evaluates to a DateTime duration (e.g. "2026/12/30 - 2026/11/11 -> s")
+        if case .duration(let seconds, _)? = DateTimeCalculator.evaluate(left),
+           let result = UnitConverter.convert(value: seconds, from: "s", to: toUnit, currencyRates: currencyRates) {
+            return CalcValue(number: result, unit: UnitConverter.canonicalUnitDisplay(toUnit))
+        }
+
+        // 1. If left already evaluates to a unit-tagged value (e.g. "mony -> cny" or "time -> min")
         if let val = evaluateMath(left, variables: variables),
            let fromUnit = val.unit,
            let result = UnitConverter.convert(value: val.number, from: fromUnit, to: toUnit, currencyRates: currencyRates) {

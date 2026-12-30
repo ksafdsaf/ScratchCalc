@@ -137,6 +137,34 @@ struct CalcEngineTests {
         #expect(results[5].displayText == "1.50 h")
     }
 
+    @Test("Date/time difference conversion and \\unit time arithmetic")
+    func dateTimeDiffConversionAndBackslashTimeArith() {
+        let engine = CalcEngine()
+        let text = """
+        time = 2026/12/30 - 2026/11/11
+        time\\s
+        time\\min
+        time -> min
+        2026/12/30 - 2026/11/11 -> s
+        13:58 + 700\\min
+        13:59 - 11:59
+        dt = 13:59 - 11:59
+        dt\\s
+        dt\\min
+        """
+        let results = engine.evaluateAll(text)
+        #expect(results[0].displayText == "49 天 (1176 小时)")
+        #expect(results[1].displayText == "4233600.00 s")
+        #expect(results[2].displayText == "70560.00 min")
+        #expect(results[3].displayText == "70560.00")
+        #expect(results[4].displayText == "4233600.00")
+        #expect(results[5].displayText == "01:38 (+1 天)")
+        #expect(results[6].displayText == "2 小时 (120 分钟)")
+        #expect(results[7].displayText == "2 小时 (120 分钟)")
+        #expect(results[8].displayText == "7200.00 s")
+        #expect(results[9].displayText == "120.00 min")
+    }
+
     @Test("Incremental tab naming rule")
     func tabNamingRule() {
         #expect(PersistenceService.nextDefaultTabTitle(existingTitles: []) == "未命名")
