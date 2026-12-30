@@ -1,0 +1,324 @@
+import SwiftUI
+import AppKit
+
+struct RuleTextView: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var currentLineIndex: Int
+    let tabID: UUID
+    let scrollSync: ScrollSyncCoordinator
+    let onRegisterTextView: (NSTextView) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+
+        let textView = RuledNSTextView()
+        textView.delegate = context.coordinator
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.allowsUndo = true
+        textView.isRichText = false
+        textView.usesFindBar = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: EditorLayout.horizontalPadding, height: EditorLayout.topPadding)
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = false
+        textView.textContainer?.containerSize = NSSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
+        textView.isHorizontallyResizable = true
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+
+        let style = Self.makeParagraphStyle()
+        textView.defaultParagraphStyle = style
+        textView.typingAttributes = Self.baseAttributes(paragraphStyle: style)
+
+        scrollView.documentView = textView
+        scrollSync.attachLeft(scrollView)
+
+        context.coordinator.textView = textView
+        context.coordinator.lastTabID = tabID
+        textView.string = text
+        Self.applySyntaxHighlighting(to: textView)
+        textView.activeLineIndex = currentLineIndex
+
+        DispatchQueue.main.async {
+            onRegisterTextView(textView)
+        }
+
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = context.coordinator.textView else { return }
+
+        let tabChanged = context.coordinator.lastTabID != tabID
+        if tabChanged {
+            context.coordinator.lastTabID = tabID
+            context.coordinator.isProgrammaticUpdate = true
+            textView.string = text
+            Self.applySyntaxHighlighting(to: textView)
+            textView.undoManager?.removeAllActions()
+            context.coordinator.isProgrammaticUpdate = false
+            scrollView.contentView.scroll(to: .zero)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        } else if textView.string != text && !textView.hasMarkedText() {
+            let selected = textView.selectedRange()
+            context.coordinator.isProgrammaticUpdate = true
+            textView.string = text
+            Self.applySyntaxHighlighting(to: textView)
+            let safeLoc = min(selected.location, (text as NSString).length)
+            textView.setSelectedRange(NSRange(location: safeLoc, length: 0))
+            context.coordinator.isProgrammaticUpdate = false
+        }
+
+        if textView.activeLineIndex != currentLineIndex {
+            textView.activeLineIndex = currentLineIndex
+            textView.needsDisplay = true
+        }
+    }
+
+    static func makeParagraphStyle() -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = EditorLayout.lineHeight
+        style.maximumLineHeight = EditorLayout.lineHeight
+        style.lineBreakMode = .byClipping
+        return style
+    }
+
+    static func baseAttributes(paragraphStyle: NSParagraphStyle) -> [NSAttributedString.Key: Any] {
+        [
+            .font: NSFont.systemFont(ofSize: 14, weight: .regular),
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraphStyle,
+            .baselineOffset: 6.5
+        ]
+    }
+
+    static func applySyntaxHighlighting(to textView: NSTextView) {
+        guard !textView.hasMarkedText(),
+              let storage = textView.textStorage else { return }
+
+        let fullString = storage.string
+        let nsString = fullString as NSString
+        let fullRange = NSRange(location: 0, length: nsString.length)
+        let style = makeParagraphStyle()
+        let baseAttrs = baseAttributes(paragraphStyle: style)
+
+        let selectedRanges = textView.selectedRanges
+
+        storage.beginEditing()
+        storage.setAttributes(baseAttrs, range: fullRange)
+
+        var knownVariables = Set<String>()
+        var lineStart = 0
+
+        nsString.enumerateSubstrings(in: fullRange, options: [.byLines, .substringNotRequired]) { _, substringRange, enclosingRange, _ in
+            let lineStr = nsString.substring(with: substringRange)
+
+            // 1. Check inline comment ';'
+            var codeEndInLine = lineStr.count
+            if let semiIdx = lineStr.firstIndex(of: ";") {
+                let semiOffset = lineStr.distance(from: lineStr.startIndex, to: semiIdx)
+                let commentNSRange = NSRange(
+                    location: substringRange.location + semiOffset,
+                    length: substringRange.length - semiOffset
+                )
+                storage.addAttribute(.foregroundColor, value: EditorLayout.commentGray, range: commentNSRange)
+                codeEndInLine = semiOffset
+            }
+
+            let codePart = String(lineStr.prefix(codeEndInLine))
+            let trimmedCode = codePart.trimmingCharacters(in: .whitespaces)
+
+            // 2. Check '#' heading
+            if trimmedCode.hasPrefix("#") {
+                let headingRange = NSRange(location: substringRange.location, length: codeEndInLine)
+                storage.addAttributes([
+                    .font: NSFont.systemFont(ofSize: 16, weight: .semibold),
+                    .foregroundColor: NSColor.labelColor,
+                    .baselineOffset: 5.5
+                ], range: headingRange)
+                lineStart = enclosingRange.upperBound
+                return
+            }
+
+            // 3. Check variable assignment LHS
+            var rhsSearchStart = 0
+            if let eqIdx = codePart.firstIndex(of: "=") {
+                let lhsRaw = String(codePart[..<eqIdx])
+                let lhsTrimmed = lhsRaw.trimmingCharacters(in: .whitespaces)
+                if !lhsTrimmed.isEmpty && isIdentifier(lhsTrimmed) {
+                    knownVariables.insert(lhsTrimmed)
+                    if let lhsRangeInCode = codePart.range(of: lhsTrimmed) {
+                        let offset = codePart.distance(from: codePart.startIndex, to: lhsRangeInCode.lowerBound)
+                        let len = (lhsTrimmed as NSString).length
+                        storage.addAttribute(
+                            .foregroundColor,
+                            value: EditorLayout.variableBlue,
+                            range: NSRange(location: substringRange.location + offset, length: len)
+                        )
+                    }
+                    rhsSearchStart = codePart.distance(from: codePart.startIndex, to: codePart.index(after: eqIdx))
+                }
+            }
+
+            // 4. Highlight known variable references in expression
+            if !knownVariables.isEmpty && rhsSearchStart < codeEndInLine {
+                let rhsStartIdx = codePart.index(codePart.startIndex, offsetBy: rhsSearchStart)
+                let rhsStr = String(codePart[rhsStartIdx...])
+                highlightVariableReferences(
+                    in: rhsStr,
+                    baseLocation: substringRange.location + rhsSearchStart,
+                    knownVariables: knownVariables,
+                    storage: storage
+                )
+            }
+
+            lineStart = enclosingRange.upperBound
+        }
+
+        _ = lineStart
+        storage.endEditing()
+        textView.selectedRanges = selectedRanges
+        textView.typingAttributes = baseAttrs
+    }
+
+    private static func highlightVariableReferences(
+        in text: String,
+        baseLocation: Int,
+        knownVariables: Set<String>,
+        storage: NSTextStorage
+    ) {
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if let scalar = ch.unicodeScalars.first, isIdentifierStart(scalar) {
+                let start = idx
+                idx = text.index(after: idx)
+                while idx < text.endIndex,
+                      let sc = text[idx].unicodeScalars.first,
+                      isIdentifierContinue(sc) {
+                    idx = text.index(after: idx)
+                }
+                let word = String(text[start..<idx])
+                if knownVariables.contains(word) {
+                    let utf16Start = text[..<start].utf16.count
+                    let utf16Len = word.utf16.count
+                    storage.addAttribute(
+                        .foregroundColor,
+                        value: EditorLayout.variableBlue,
+                        range: NSRange(location: baseLocation + utf16Start, length: utf16Len)
+                    )
+                }
+            } else {
+                idx = text.index(after: idx)
+            }
+        }
+    }
+
+    private static func isIdentifier(_ s: String) -> Bool {
+        guard !s.isEmpty else { return false }
+        for (i, sc) in s.unicodeScalars.enumerated() {
+            if i == 0 ? !isIdentifierStart(sc) : !isIdentifierContinue(sc) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isIdentifierStart(_ scalar: UnicodeScalar) -> Bool {
+        scalar == "_" || CharacterSet.letters.contains(scalar)
+    }
+
+    private static func isIdentifierContinue(_ scalar: UnicodeScalar) -> Bool {
+        scalar == "_" || CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: RuleTextView
+        weak var textView: RuledNSTextView?
+        var lastTabID: UUID?
+        var isProgrammaticUpdate = false
+
+        init(_ parent: RuleTextView) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isProgrammaticUpdate, let tv = textView else { return }
+            if !tv.hasMarkedText() {
+                RuleTextView.applySyntaxHighlighting(to: tv)
+            }
+            parent.text = tv.string
+            updateCurrentLine(tv)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let tv = textView else { return }
+            updateCurrentLine(tv)
+        }
+
+        private func updateCurrentLine(_ tv: RuledNSTextView) {
+            let sel = tv.selectedRange()
+            let nsString = tv.string as NSString
+            let safeLoc = min(sel.location, nsString.length)
+            let prefix = nsString.substring(to: safeLoc)
+            let lineIdx = prefix.reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
+            if parent.currentLineIndex != lineIdx {
+                parent.currentLineIndex = lineIdx
+            }
+            if tv.activeLineIndex != lineIdx {
+                tv.activeLineIndex = lineIdx
+                tv.needsDisplay = true
+            }
+        }
+    }
+}
+
+final class RuledNSTextView: NSTextView {
+    var activeLineIndex: Int = 0
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+
+        let lineHeight = EditorLayout.lineHeight
+        let topPad = EditorLayout.topPadding
+
+        // Draw active line highlight
+        let highlightY = topPad + CGFloat(activeLineIndex) * lineHeight
+        let highlightRect = NSRect(x: rect.minX, y: highlightY, width: rect.width, height: lineHeight)
+        if highlightRect.intersects(rect) {
+            EditorLayout.activeLineHighlightColor.setFill()
+            highlightRect.fill()
+        }
+
+        // Draw horizontal ruled lines
+        EditorLayout.ruleLineColor.setStroke()
+        let path = NSBezierPath()
+        path.lineWidth = 1.0
+
+        let firstLine = max(1, Int(floor((rect.minY - topPad) / lineHeight)))
+        let lastLine = max(firstLine, Int(ceil((rect.maxY - topPad) / lineHeight)) + 1)
+
+        for i in firstLine...lastLine {
+            let y = topPad + CGFloat(i) * lineHeight - 0.5
+            path.move(to: NSPoint(x: rect.minX, y: y))
+            path.line(to: NSPoint(x: rect.maxX, y: y))
+        }
+        path.stroke()
+    }
+}

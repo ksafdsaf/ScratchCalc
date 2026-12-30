@@ -1,0 +1,78 @@
+import AppKit
+
+enum EditorLayout {
+    static let lineHeight: CGFloat = 34.0
+    static let topPadding: CGFloat = 6.0
+    static let horizontalPadding: CGFloat = 14.0
+
+    static let ruleLineColor = NSColor.labelColor.withAlphaComponent(0.07)
+    static let activeLineHighlightColor = NSColor(
+        name: nil,
+        dynamicProvider: { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return NSColor.white.withAlphaComponent(0.06)
+            } else {
+                return NSColor(red: 0xF2 / 255.0, green: 0xF3 / 255.0, blue: 0xF5 / 255.0, alpha: 1.0)
+            }
+        }
+    )
+
+    static let variableBlue = NSColor(red: 0x1A / 255.0, green: 0x73 / 255.0, blue: 0xE8 / 255.0, alpha: 1.0)
+    static let commentGray = NSColor(red: 0x9A / 255.0, green: 0xA0 / 255.0, blue: 0xA6 / 255.0, alpha: 1.0)
+    static let resultGreen = NSColor(red: 0x18 / 255.0, green: 0x80 / 255.0, blue: 0x38 / 255.0, alpha: 1.0)
+}
+
+@MainActor
+final class ScrollSyncCoordinator: NSObject {
+    weak var leftScrollView: NSScrollView?
+    weak var rightScrollView: NSScrollView?
+    private var isSyncing = false
+
+    func attachLeft(_ scrollView: NSScrollView) {
+        leftScrollView = scrollView
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(leftDidScroll(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+    }
+
+    func attachRight(_ scrollView: NSScrollView) {
+        rightScrollView = scrollView
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(rightDidScroll(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+    }
+
+    @objc private func leftDidScroll(_ notification: Notification) {
+        guard !isSyncing,
+              let left = leftScrollView,
+              let right = rightScrollView else { return }
+        isSyncing = true
+        let y = left.contentView.bounds.origin.y
+        if abs(right.contentView.bounds.origin.y - y) > 0.5 {
+            right.contentView.scroll(to: NSPoint(x: 0, y: y))
+            right.reflectScrolledClipView(right.contentView)
+        }
+        isSyncing = false
+    }
+
+    @objc private func rightDidScroll(_ notification: Notification) {
+        guard !isSyncing,
+              let left = leftScrollView,
+              let right = rightScrollView else { return }
+        isSyncing = true
+        let y = right.contentView.bounds.origin.y
+        if abs(left.contentView.bounds.origin.y - y) > 0.5 {
+            left.contentView.scroll(to: NSPoint(x: left.contentView.bounds.origin.x, y: y))
+            left.reflectScrolledClipView(left.contentView)
+        }
+        isSyncing = false
+    }
+}

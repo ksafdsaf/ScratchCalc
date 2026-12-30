@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+build/
+*.dmg
+.DS_Store
+prompt.txt
+img-demo/
