@@ -28,14 +28,17 @@ struct ResultsColumnView: NSViewRepresentable {
         canvas.activeLineIndex = currentLineIndex
         canvas.onCopyLine = onCopyLine
 
+        let leftDocHeight = scrollSync.leftScrollView?.documentView?.frame.height ?? 0
         let minHeight = max(
             scrollView.contentSize.height,
+            leftDocHeight,
             EditorLayout.topPadding * 2 + CGFloat(max(results.count, 1)) * EditorLayout.lineHeight
         )
         let width = max(scrollView.contentSize.width, 120)
         if abs(canvas.frame.height - minHeight) > 0.5 || abs(canvas.frame.width - width) > 0.5 {
             canvas.frame = NSRect(x: 0, y: 0, width: width, height: minHeight)
         }
+        scrollSync.syncScrollPositionFromLeft()
         canvas.needsDisplay = true
     }
 }

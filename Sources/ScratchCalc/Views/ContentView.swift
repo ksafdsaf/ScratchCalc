@@ -1,16 +1,17 @@
 import SwiftUI
 
+@MainActor
 private final class ContentUIState: ObservableObject {
     @Published var showClearAlert = false
     @Published var showTemplates = false
     @Published var showSettings = false
     @Published var showHelp = false
+    let scrollSync = ScrollSyncCoordinator()
 }
 
 struct ContentView: View {
     @ObservedObject var appState: AppState
 
-    private let scrollSync = ScrollSyncCoordinator()
     @StateObject private var uiState = ContentUIState()
 
     var body: some View {
@@ -27,7 +28,7 @@ struct ContentView: View {
                         ),
                         currentLineIndex: $appState.currentLineIndex,
                         tabID: appState.activeTabID,
-                        scrollSync: scrollSync,
+                        scrollSync: uiState.scrollSync,
                         onRegisterTextView: { tv in
                             appState.activeTextView = tv
                         }
@@ -41,7 +42,7 @@ struct ContentView: View {
                     ResultsColumnView(
                         results: appState.results,
                         currentLineIndex: appState.currentLineIndex,
-                        scrollSync: scrollSync,
+                        scrollSync: uiState.scrollSync,
                         onCopyLine: { value in
                             appState.copyToClipboard(value)
                         }

@@ -55,6 +55,7 @@ final class ScrollSyncCoordinator: NSObject {
               let left = leftScrollView,
               let right = rightScrollView else { return }
         isSyncing = true
+        syncRightHeightToMatchLeft()
         let y = left.contentView.bounds.origin.y
         if abs(right.contentView.bounds.origin.y - y) > 0.5 {
             right.contentView.scroll(to: NSPoint(x: 0, y: y))
@@ -74,5 +75,29 @@ final class ScrollSyncCoordinator: NSObject {
             left.reflectScrolledClipView(left.contentView)
         }
         isSyncing = false
+    }
+
+    func syncRightHeightToMatchLeft() {
+        guard let left = leftScrollView,
+              let right = rightScrollView,
+              let leftDoc = left.documentView,
+              let rightDoc = right.documentView else { return }
+        let targetHeight = max(right.contentSize.height, leftDoc.frame.height)
+        if abs(rightDoc.frame.height - targetHeight) > 0.5 {
+            var frame = rightDoc.frame
+            frame.size.height = targetHeight
+            rightDoc.frame = frame
+        }
+    }
+
+    func syncScrollPositionFromLeft() {
+        guard let left = leftScrollView,
+              let right = rightScrollView else { return }
+        syncRightHeightToMatchLeft()
+        let y = left.contentView.bounds.origin.y
+        if abs(right.contentView.bounds.origin.y - y) > 0.5 {
+            right.contentView.scroll(to: NSPoint(x: 0, y: y))
+            right.reflectScrolledClipView(right.contentView)
+        }
     }
 }

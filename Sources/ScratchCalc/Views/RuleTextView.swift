@@ -20,7 +20,18 @@ struct RuleTextView: NSViewRepresentable {
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
 
-        let textView = RuledNSTextView()
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        layoutManager.usesFontLeading = false
+        layoutManager.delegate = context.coordinator
+
+        let textContainer = NSTextContainer(size: NSSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.lineFragmentPadding = 0
+        textContainer.widthTracksTextView = false
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        let textView = RuledNSTextView(frame: .zero, textContainer: textContainer)
         textView.delegate = context.coordinator
         textView.isEditable = true
         textView.isSelectable = true
@@ -33,9 +44,8 @@ struct RuleTextView: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: EditorLayout.horizontalPadding, height: EditorLayout.topPadding)
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = false
-        textView.textContainer?.containerSize = NSSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isHorizontallyResizable = true
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
@@ -102,8 +112,7 @@ struct RuleTextView: NSViewRepresentable {
         [
             .font: NSFont.systemFont(ofSize: 14, weight: .regular),
             .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: paragraphStyle,
-            .baselineOffset: 6.5
+            .paragraphStyle: paragraphStyle
         ]
     }
 
@@ -148,8 +157,7 @@ struct RuleTextView: NSViewRepresentable {
                 let headingRange = NSRange(location: substringRange.location, length: codeEndInLine)
                 storage.addAttributes([
                     .font: NSFont.systemFont(ofSize: 16, weight: .semibold),
-                    .foregroundColor: NSColor.labelColor,
-                    .baselineOffset: 5.5
+                    .foregroundColor: NSColor.labelColor
                 ], range: headingRange)
                 lineStart = enclosingRange.upperBound
                 return
@@ -248,7 +256,7 @@ struct RuleTextView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSLayoutManagerDelegate {
         var parent: RuleTextView
         weak var textView: RuledNSTextView?
         var lastTabID: UUID?
@@ -258,6 +266,20 @@ struct RuleTextView: NSViewRepresentable {
             self.parent = parent
         }
 
+        nonisolated func layoutManager(
+            _ layoutManager: NSLayoutManager,
+            shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
+            lineFragmentUsedRect: UnsafeMutablePointer<NSRect>,
+            baselineOffset: UnsafeMutablePointer<CGFloat>,
+            in textContainer: NSTextContainer,
+            forGlyphRange glyphRange: NSRange
+        ) -> Bool {
+            lineFragmentRect.pointee.size.height = EditorLayout.lineHeight
+            lineFragmentUsedRect.pointee.size.height = EditorLayout.lineHeight
+            baselineOffset.pointee = 22.0
+            return true
+        }
+
         func textDidChange(_ notification: Notification) {
             guard !isProgrammaticUpdate, let tv = textView else { return }
             if !tv.hasMarkedText() {
@@ -265,6 +287,7 @@ struct RuleTextView: NSViewRepresentable {
             }
             parent.text = tv.string
             updateCurrentLine(tv)
+            parent.scrollSync.syncScrollPositionFromLeft()
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -291,6 +314,14 @@ struct RuleTextView: NSViewRepresentable {
 
 final class RuledNSTextView: NSTextView {
     var activeLineIndex: Int = 0
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        let caretHeight: CGFloat = 18.0
+        var adjusted = rect
+        adjusted.size.height = caretHeight
+        adjusted.origin.y = rect.minY + (rect.height - caretHeight) / 2.0
+        super.drawInsertionPoint(in: adjusted, color: color, turnedOn: flag)
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
