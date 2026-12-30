@@ -142,10 +142,12 @@ struct HelpPopoverView: View {
                     ("Markdown 标题", "# 每月开销")
                 ])
 
-                helpSection("单位与汇率换算 (->)", items: [
+                helpSection("单位与汇率换算 (-> 与 \\)", items: [
                     ("重量 / 长度 / 温度", "5 kg -> 斤   |   25 C -> F"),
                     ("面积 / 体积 / 存储", "1 GB -> MB   |   2 亩 -> m2"),
-                    ("160+ 货币换算", "100 USD -> CNY   |   500 日元 -> 人民币")
+                    ("时分秒换算", "2 小时 -> 分钟   |   1.5 h -> s"),
+                    ("160+ 货币换算", "100 USD -> CNY   |   500 日元 -> 人民币"),
+                    ("赋予单位与行内转换", "mony = 4 \\usd   |   mony\\cny * 12")
                 ])
 
                 helpSection("日期与时间", items: [

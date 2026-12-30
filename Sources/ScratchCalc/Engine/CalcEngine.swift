@@ -1,5 +1,15 @@
 import Foundation
 
+struct CalcValue: Equatable {
+    let number: Double
+    let unit: String?
+
+    init(number: Double, unit: String? = nil) {
+        self.number = number
+        self.unit = unit
+    }
+}
+
 struct CalcEngine {
     let percentageMode: PercentageMode
     let decimalPlaces: Int
@@ -17,7 +27,7 @@ struct CalcEngine {
 
     func evaluateAll(_ text: String) -> [EvaluationResult] {
         let lines = text.components(separatedBy: "\n")
-        var variables: [String: Double] = [:]
+        var variables: [String: CalcValue] = [:]
         var results: [EvaluationResult] = []
         results.reserveCapacity(lines.count)
 
@@ -31,7 +41,7 @@ struct CalcEngine {
     private func evaluateLine(
         index: Int,
         rawLine: String,
-        variables: inout [String: Double]
+        variables: inout [String: CalcValue]
     ) -> EvaluationResult {
         // Strip inline comment starting with ';'
         let codePart: String
@@ -74,13 +84,13 @@ struct CalcEngine {
             )
         }
 
-        // 2. Try Unit / Currency conversion: "<expr> <fromUnit> -> <toUnit>"
+        // 2. Try Unit / Currency conversion: "<expr> <fromUnit> -> <toUnit>" or "<unitTaggedExpr> -> <toUnit>"
         if exprString.contains("->") {
             if let converted = evaluateConversion(exprString, variables: variables) {
                 if let varName = assignedName {
                     variables[varName] = converted
                 }
-                let formatted = formatNumber(converted)
+                let formatted = formatNumber(converted.number)
                 let fullCopy = assignedName != nil ? "\(assignedName!) = \(formatted)" : "\(exprString) = \(formatted)"
                 return EvaluationResult(
                     lineIndex: index,
@@ -95,20 +105,21 @@ struct CalcEngine {
             }
         }
 
-        // 3. Try Math expression
-        if let numericValue = evaluateMath(exprString, variables: variables),
-           numericValue.isFinite {
+        // 3. Try Math expression (with optional unit tags & inline \unit conversions)
+        if let calcValue = evaluateMath(exprString, variables: variables),
+           calcValue.number.isFinite {
             if let varName = assignedName {
-                variables[varName] = numericValue
+                variables[varName] = calcValue
             }
-            let formatted = formatNumber(numericValue)
-            let fullCopy = assignedName != nil ? "\(assignedName!) = \(formatted)" : "\(exprString) = \(formatted)"
+            let formattedNum = formatNumber(calcValue.number)
+            let display = calcValue.unit.map { "\(formattedNum) \($0)" } ?? formattedNum
+            let fullCopy = assignedName != nil ? "\(assignedName!) = \(display)" : "\(exprString) = \(display)"
             return EvaluationResult(
                 lineIndex: index,
                 rawLine: rawLine,
                 assignedVariableName: assignedName,
-                displayText: formatted,
-                copyValue: formatted,
+                displayText: display,
+                copyValue: formattedNum,
                 fullLineForCopy: fullCopy
             )
         }
@@ -116,33 +127,39 @@ struct CalcEngine {
         return .empty(lineIndex: index, rawLine: rawLine)
     }
 
-    private func evaluateConversion(_ expr: String, variables: [String: Double]) -> Double? {
+    private func evaluateConversion(_ expr: String, variables: [String: CalcValue]) -> CalcValue? {
         let parts = expr.components(separatedBy: "->")
         guard parts.count == 2 else { return nil }
         let left = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
         let toUnit = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !left.isEmpty, !toUnit.isEmpty else { return nil }
 
-        // Split left into "<mathExpr> <fromUnit>"
-        // Try splitting at the last whitespace first
+        // 1. If left already evaluates to a unit-tagged value (e.g. "mony -> cny")
+        if let val = evaluateMath(left, variables: variables),
+           let fromUnit = val.unit,
+           let result = UnitConverter.convert(value: val.number, from: fromUnit, to: toUnit, currencyRates: currencyRates) {
+            return CalcValue(number: result, unit: UnitConverter.canonicalUnitDisplay(toUnit))
+        }
+
+        // 2. Split left at the last whitespace: "<mathExpr> <fromUnit>"
         if let lastSpace = left.lastIndex(where: { $0.isWhitespace }) {
             let numExpr = String(left[..<lastSpace]).trimmingCharacters(in: .whitespacesAndNewlines)
             let fromUnit = String(left[left.index(after: lastSpace)...]).trimmingCharacters(in: .whitespacesAndNewlines)
             if let val = evaluateMath(numExpr, variables: variables),
-               let result = UnitConverter.convert(value: val, from: fromUnit, to: toUnit, currencyRates: currencyRates) {
-                return result
+               let result = UnitConverter.convert(value: val.number, from: fromUnit, to: toUnit, currencyRates: currencyRates) {
+                return CalcValue(number: result, unit: UnitConverter.canonicalUnitDisplay(toUnit))
             }
         }
 
-        // Fallback: split trailing non-numeric unit attached directly like "100USD" or "5kg"
+        // 3. Fallback: split trailing non-numeric unit attached directly like "100USD" or "5kg"
         if let splitIdx = left.lastIndex(where: { $0.isNumber || $0 == ")" || $0 == "." }) {
             let afterNum = left.index(after: splitIdx)
             if afterNum < left.endIndex {
                 let numExpr = String(left[..<afterNum]).trimmingCharacters(in: .whitespacesAndNewlines)
                 let fromUnit = String(left[afterNum...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if let val = evaluateMath(numExpr, variables: variables),
-                   let result = UnitConverter.convert(value: val, from: fromUnit, to: toUnit, currencyRates: currencyRates) {
-                    return result
+                   let result = UnitConverter.convert(value: val.number, from: fromUnit, to: toUnit, currencyRates: currencyRates) {
+                    return CalcValue(number: result, unit: UnitConverter.canonicalUnitDisplay(toUnit))
                 }
             }
         }
@@ -179,11 +196,18 @@ struct CalcEngine {
         return false
     }
 
+    private func isUnitChar(_ ch: Character) -> Bool {
+        if ch.isWhitespace { return false }
+        let forbidden: Set<Character> = ["+", "-", "−", "*", "×", "/", "÷", "^", "√", "(", ")", "（", "）", "\\", "%", "=", ";"]
+        return !forbidden.contains(ch)
+    }
+
     // MARK: - Math Tokenizer & Recursive Descent Parser
 
     private enum Token {
         case number(Double, isPercent: Bool)
         case identifier(String)
+        case unitTag(String)
         case plus
         case minus
         case multiply
@@ -194,9 +218,14 @@ struct CalcEngine {
         case rparen
     }
 
-    private func evaluateMath(_ expr: String, variables: [String: Double]) -> Double? {
+    private func evaluateMath(_ expr: String, variables: [String: CalcValue]) -> CalcValue? {
         guard let tokens = tokenize(expr), !tokens.isEmpty else { return nil }
-        var parser = MathParser(tokens: tokens, variables: variables, percentageMode: percentageMode)
+        var parser = MathParser(
+            tokens: tokens,
+            variables: variables,
+            percentageMode: percentageMode,
+            currencyRates: currencyRates
+        )
         guard let value = parser.parseExpression(), parser.isAtEnd else {
             return nil
         }
@@ -239,6 +268,18 @@ struct CalcEngine {
             case ")", "）":
                 tokens.append(.rparen)
                 idx = input.index(after: idx)
+            case "\\":
+                idx = input.index(after: idx)
+                while idx < input.endIndex && input[idx].isWhitespace {
+                    idx = input.index(after: idx)
+                }
+                let start = idx
+                while idx < input.endIndex && isUnitChar(input[idx]) {
+                    idx = input.index(after: idx)
+                }
+                let unitStr = String(input[start..<idx])
+                guard !unitStr.isEmpty else { return nil }
+                tokens.append(.unitTag(unitStr))
             default:
                 if ch.isNumber || ch == "." {
                     let start = idx
@@ -278,8 +319,9 @@ struct CalcEngine {
 
     private struct MathParser {
         let tokens: [Token]
-        let variables: [String: Double]
+        let variables: [String: CalcValue]
         let percentageMode: PercentageMode
+        let currencyRates: [String: Double]
         var pos: Int = 0
 
         var isAtEnd: Bool { pos >= tokens.count }
@@ -296,29 +338,30 @@ struct CalcEngine {
         }
 
         // Expression: Term (('+' | '-') Term)*
-        mutating func parseExpression() -> Double? {
+        mutating func parseExpression() -> CalcValue? {
             guard var left = parseTerm() else { return nil }
 
             while let tok = peek() {
                 switch tok {
                 case .plus:
                     _ = advance()
-                    // Check for business percentage on right side: lhs + p%
                     if percentageMode == .business, case .number(let p, true)? = peek() {
                         _ = advance()
-                        left = left + left * (p / 100.0)
+                        left = CalcValue(number: left.number + left.number * (p / 100.0), unit: left.unit)
                     } else {
                         guard let right = parseTerm() else { return nil }
-                        left += right
+                        guard let combined = combineAdditive(left, right, isSubtract: false) else { return nil }
+                        left = combined
                     }
                 case .minus:
                     _ = advance()
                     if percentageMode == .business, case .number(let p, true)? = peek() {
                         _ = advance()
-                        left = left - left * (p / 100.0)
+                        left = CalcValue(number: left.number - left.number * (p / 100.0), unit: left.unit)
                     } else {
                         guard let right = parseTerm() else { return nil }
-                        left -= right
+                        guard let combined = combineAdditive(left, right, isSubtract: true) else { return nil }
+                        left = combined
                     }
                 default:
                     return left
@@ -327,8 +370,27 @@ struct CalcEngine {
             return left
         }
 
+        private func combineAdditive(_ left: CalcValue, _ right: CalcValue, isSubtract: Bool) -> CalcValue? {
+            let sign = isSubtract ? -1.0 : 1.0
+            if let lu = left.unit, let ru = right.unit {
+                if lu.lowercased() == ru.lowercased() {
+                    return CalcValue(number: left.number + sign * right.number, unit: lu)
+                }
+                guard let convertedRight = UnitConverter.convert(
+                    value: right.number,
+                    from: ru,
+                    to: lu,
+                    currencyRates: currencyRates
+                ) else {
+                    return nil
+                }
+                return CalcValue(number: left.number + sign * convertedRight, unit: lu)
+            }
+            return CalcValue(number: left.number + sign * right.number, unit: left.unit ?? right.unit)
+        }
+
         // Term: Power (('*' | '/') Power)*
-        private mutating func parseTerm() -> Double? {
+        private mutating func parseTerm() -> CalcValue? {
             guard var left = parsePower() else { return nil }
 
             while let tok = peek() {
@@ -336,11 +398,26 @@ struct CalcEngine {
                 case .multiply:
                     _ = advance()
                     guard let right = parsePower() else { return nil }
-                    left *= right
+                    left = CalcValue(number: left.number * right.number, unit: left.unit ?? right.unit)
                 case .divide:
                     _ = advance()
-                    guard let right = parsePower(), right != 0 else { return nil }
-                    left /= right
+                    guard let right = parsePower(), right.number != 0 else { return nil }
+                    if let lu = left.unit, let ru = right.unit {
+                        if lu.lowercased() == ru.lowercased() {
+                            left = CalcValue(number: left.number / right.number, unit: nil)
+                        } else if let convertedRight = UnitConverter.convert(
+                            value: right.number,
+                            from: ru,
+                            to: lu,
+                            currencyRates: currencyRates
+                        ), convertedRight != 0 {
+                            left = CalcValue(number: left.number / convertedRight, unit: nil)
+                        } else {
+                            return nil
+                        }
+                    } else {
+                        left = CalcValue(number: left.number / right.number, unit: left.unit)
+                    }
                 default:
                     return left
                 }
@@ -349,7 +426,7 @@ struct CalcEngine {
         }
 
         // Power & n-th root: Unary ('^' Power | '√' Power)?
-        private mutating func parsePower() -> Double? {
+        private mutating func parsePower() -> CalcValue? {
             guard let base = parseUnary() else { return nil }
 
             if let tok = peek() {
@@ -357,20 +434,18 @@ struct CalcEngine {
                 case .power:
                     _ = advance()
                     guard let exp = parsePower() else { return nil }
-                    return pow(base, exp)
+                    return CalcValue(number: pow(base.number, exp.number), unit: base.unit)
                 case .sqrt:
-                    // n-th root: e.g. 3 √ 27
                     _ = advance()
-                    guard base != 0, let radicand = parsePower() else { return nil }
-                    if radicand < 0 {
-                        // Allow odd integer roots of negative numbers
-                        let rounded = base.rounded()
-                        if abs(base - rounded) < 1e-9 && Int(rounded) % 2 != 0 {
-                            return -pow(-radicand, 1.0 / base)
+                    guard base.number != 0, let radicand = parsePower() else { return nil }
+                    if radicand.number < 0 {
+                        let rounded = base.number.rounded()
+                        if abs(base.number - rounded) < 1e-9 && Int(rounded) % 2 != 0 {
+                            return CalcValue(number: -pow(-radicand.number, 1.0 / base.number), unit: radicand.unit)
                         }
                         return nil
                     }
-                    return pow(radicand, 1.0 / base)
+                    return CalcValue(number: pow(radicand.number, 1.0 / base.number), unit: radicand.unit)
                 default:
                     break
                 }
@@ -378,8 +453,8 @@ struct CalcEngine {
             return base
         }
 
-        // Unary: ('+' | '-' | '√') Unary | Primary
-        private mutating func parseUnary() -> Double? {
+        // Unary: ('+' | '-' | '√') Unary | Postfix
+        private mutating func parseUnary() -> CalcValue? {
             guard let tok = peek() else { return nil }
             switch tok {
             case .plus:
@@ -388,23 +463,52 @@ struct CalcEngine {
             case .minus:
                 _ = advance()
                 guard let val = parseUnary() else { return nil }
-                return -val
+                return CalcValue(number: -val.number, unit: val.unit)
             case .sqrt:
                 _ = advance()
-                guard let val = parseUnary(), val >= 0 else { return nil }
-                return Foundation.sqrt(val)
+                guard let val = parseUnary(), val.number >= 0 else { return nil }
+                return CalcValue(number: Foundation.sqrt(val.number), unit: val.unit)
             default:
-                return parsePrimary()
+                return parsePostfix()
             }
         }
 
+        // Postfix: Primary ('\' unit)*
+        private mutating func parsePostfix() -> CalcValue? {
+            guard var val = parsePrimary() else { return nil }
+
+            while case .unitTag(let rawUnit)? = peek() {
+                _ = advance()
+                guard UnitConverter.isKnownUnit(rawUnit) else { return nil }
+                let targetDisplay = UnitConverter.canonicalUnitDisplay(rawUnit)
+                if let currentUnit = val.unit {
+                    if currentUnit.lowercased() == targetDisplay.lowercased() {
+                        val = CalcValue(number: val.number, unit: targetDisplay)
+                    } else {
+                        guard let converted = UnitConverter.convert(
+                            value: val.number,
+                            from: currentUnit,
+                            to: rawUnit,
+                            currencyRates: currencyRates
+                        ) else {
+                            return nil
+                        }
+                        val = CalcValue(number: converted, unit: targetDisplay)
+                    }
+                } else {
+                    val = CalcValue(number: val.number, unit: targetDisplay)
+                }
+            }
+            return val
+        }
+
         // Primary: Number | Identifier | '(' Expression ')'
-        private mutating func parsePrimary() -> Double? {
+        private mutating func parsePrimary() -> CalcValue? {
             guard let tok = peek() else { return nil }
             switch tok {
             case .number(let val, let isPercent):
                 _ = advance()
-                return isPercent ? (val / 100.0) : val
+                return CalcValue(number: isPercent ? (val / 100.0) : val, unit: nil)
             case .identifier(let name):
                 _ = advance()
                 return variables[name]

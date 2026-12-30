@@ -7,6 +7,7 @@ enum UnitCategory {
     case area
     case volume
     case data
+    case time
 }
 
 struct PhysicalUnit {
@@ -108,8 +109,39 @@ enum UnitConverter {
             }
         }
 
+        // Time duration (base: second)
+        let time: [(Double, [String])] = [
+            (0.001, ["ms", "毫秒"]),
+            (1.0, ["s", "sec", "secs", "second", "seconds", "秒", "秒钟"]),
+            (60.0, ["min", "mins", "minute", "minutes", "分", "分钟"]),
+            (3600.0, ["h", "hr", "hrs", "hour", "hours", "时", "小时"]),
+            (86400.0, ["d", "day", "days", "天", "日"]),
+            (604800.0, ["wk", "week", "weeks", "周", "星期"])
+        ]
+        for (factor, names) in time {
+            for name in names {
+                map[name.lowercased()] = PhysicalUnit(category: .time, toBaseFactor: factor)
+            }
+        }
+
         return map
     }()
+
+    static func isKnownUnit(_ token: String) -> Bool {
+        let clean = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        if units[clean.lowercased()] != nil { return true }
+        if CurrencyData.resolveCode(clean) != nil { return true }
+        return false
+    }
+
+    static func canonicalUnitDisplay(_ token: String) -> String {
+        let clean = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let code = CurrencyData.resolveCode(clean) {
+            return code
+        }
+        return clean
+    }
 
     static func convert(
         value: Double,

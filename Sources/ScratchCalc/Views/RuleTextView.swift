@@ -13,7 +13,7 @@ struct RuleTextView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = RuledScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
@@ -312,8 +312,50 @@ struct RuleTextView: NSViewRepresentable {
     }
 }
 
+final class RuledScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        if let tv = documentView as? NSTextView {
+            let minH = contentSize.height
+            if abs(tv.minSize.height - minH) > 0.5 {
+                tv.minSize = NSSize(width: 0, height: minH)
+            }
+            if tv.frame.height < minH {
+                var f = tv.frame
+                f.size.height = minH
+                tv.frame = f
+            }
+        }
+    }
+}
+
 final class RuledNSTextView: NSTextView {
     var activeLineIndex: Int = 0
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let targetLine = max(0, Int(floor((pt.y - EditorLayout.topPadding) / EditorLayout.lineHeight)))
+        let currentLines = self.string.components(separatedBy: "\n").count
+
+        if event.clickCount == 1,
+           !event.modifierFlags.contains(.shift),
+           targetLine >= currentLines {
+            let newlinesNeeded = targetLine - currentLines + 1
+            let endLoc = (self.string as NSString).length
+            window?.makeFirstResponder(self)
+            insertText(
+                String(repeating: "\n", count: newlinesNeeded),
+                replacementRange: NSRange(location: endLoc, length: 0)
+            )
+            let newEnd = (self.string as NSString).length
+            setSelectedRange(NSRange(location: newEnd, length: 0))
+            activeLineIndex = targetLine
+            needsDisplay = true
+            return
+        }
+
+        super.mouseDown(with: event)
+    }
 
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let caretHeight: CGFloat = 18.0

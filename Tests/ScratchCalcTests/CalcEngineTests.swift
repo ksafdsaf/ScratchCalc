@@ -97,6 +97,46 @@ struct CalcEngineTests {
         #expect(results[2].isEmpty)
     }
 
+    @Test("Unit-tagged values and inline \\unit conversion")
+    func unitTaggedValuesAndInlineConversion() {
+        let engine = CalcEngine()
+        let text = """
+        mony = 4 \\usd
+        total = mony\\cny * 12
+        mony -> cny
+        1 \\kg + 500 \\g
+        """
+        let results = engine.evaluateAll(text)
+        #expect(results[0].assignedVariableName == "mony")
+        #expect(results[0].displayText == "4.00 USD")
+        #expect(results[0].copyValue == "4.00")
+        #expect(results[1].assignedVariableName == "total")
+        #expect(results[1].displayText == "348.00 CNY")
+        #expect(results[1].copyValue == "348.00")
+        #expect(results[2].displayText == "29.00")
+        #expect(results[3].displayText == "1.50 kg")
+    }
+
+    @Test("Hours, minutes, and seconds conversions")
+    func timeUnitConversions() {
+        let engine = CalcEngine()
+        let text = """
+        2 小时 -> 分钟
+        1.5 h -> s
+        3600 秒 -> 小时
+        t = 2 \\h
+        t\\min
+        1 \\h + 30 \\min
+        """
+        let results = engine.evaluateAll(text)
+        #expect(results[0].displayText == "120.00")
+        #expect(results[1].displayText == "5400.00")
+        #expect(results[2].displayText == "1.00")
+        #expect(results[3].displayText == "2.00 h")
+        #expect(results[4].displayText == "120.00 min")
+        #expect(results[5].displayText == "1.50 h")
+    }
+
     @Test("Incremental tab naming rule")
     func tabNamingRule() {
         #expect(PersistenceService.nextDefaultTabTitle(existingTitles: []) == "未命名")
