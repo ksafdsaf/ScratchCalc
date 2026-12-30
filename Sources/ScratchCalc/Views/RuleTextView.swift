@@ -5,6 +5,7 @@ struct RuleTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var currentLineIndex: Int
     let tabID: UUID
+    let fontSize: Double
     let scrollSync: ScrollSyncCoordinator
     let onRegisterTextView: (NSTextView) -> Void
 
@@ -50,9 +51,12 @@ struct RuleTextView: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
 
-        let style = Self.makeParagraphStyle()
+        let metrics = EditorMetrics(fontSize: fontSize)
+        context.coordinator.metrics = metrics
+        let style = Self.makeParagraphStyle(metrics: metrics)
+        textView.metrics = metrics
         textView.defaultParagraphStyle = style
-        textView.typingAttributes = Self.baseAttributes(paragraphStyle: style)
+        textView.typingAttributes = Self.baseAttributes(paragraphStyle: style, metrics: metrics)
 
         scrollView.documentView = textView
         scrollSync.attachLeft(scrollView)
@@ -60,7 +64,7 @@ struct RuleTextView: NSViewRepresentable {
         context.coordinator.textView = textView
         context.coordinator.lastTabID = tabID
         textView.string = text
-        Self.applySyntaxHighlighting(to: textView)
+        Self.applySyntaxHighlighting(to: textView, metrics: metrics)
         textView.activeLineIndex = currentLineIndex
 
         DispatchQueue.main.async {
@@ -74,12 +78,22 @@ struct RuleTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
 
+        let metrics = EditorMetrics(fontSize: fontSize)
+        let metricsChanged = context.coordinator.metrics != metrics
+        if metricsChanged {
+            context.coordinator.metrics = metrics
+            textView.metrics = metrics
+            let style = Self.makeParagraphStyle(metrics: metrics)
+            textView.defaultParagraphStyle = style
+            textView.typingAttributes = Self.baseAttributes(paragraphStyle: style, metrics: metrics)
+        }
+
         let tabChanged = context.coordinator.lastTabID != tabID
         if tabChanged {
             context.coordinator.lastTabID = tabID
             context.coordinator.isProgrammaticUpdate = true
             textView.string = text
-            Self.applySyntaxHighlighting(to: textView)
+            Self.applySyntaxHighlighting(to: textView, metrics: metrics)
             textView.undoManager?.removeAllActions()
             context.coordinator.isProgrammaticUpdate = false
             scrollView.contentView.scroll(to: .zero)
@@ -88,10 +102,20 @@ struct RuleTextView: NSViewRepresentable {
             let selected = textView.selectedRange()
             context.coordinator.isProgrammaticUpdate = true
             textView.string = text
-            Self.applySyntaxHighlighting(to: textView)
+            Self.applySyntaxHighlighting(to: textView, metrics: metrics)
             let safeLoc = min(selected.location, (text as NSString).length)
             textView.setSelectedRange(NSRange(location: safeLoc, length: 0))
             context.coordinator.isProgrammaticUpdate = false
+        } else if metricsChanged && !textView.hasMarkedText() {
+            context.coordinator.isProgrammaticUpdate = true
+            Self.applySyntaxHighlighting(to: textView, metrics: metrics)
+            if let lm = textView.layoutManager, let tc = textView.textContainer, let storage = textView.textStorage {
+                lm.invalidateLayout(forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
+                lm.ensureLayout(for: tc)
+            }
+            context.coordinator.isProgrammaticUpdate = false
+            textView.needsDisplay = true
+            scrollSync.syncScrollPositionFromLeft()
         }
 
         if textView.activeLineIndex != currentLineIndex {
@@ -100,31 +124,31 @@ struct RuleTextView: NSViewRepresentable {
         }
     }
 
-    static func makeParagraphStyle() -> NSMutableParagraphStyle {
+    static func makeParagraphStyle(metrics: EditorMetrics) -> NSMutableParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = EditorLayout.lineHeight
-        style.maximumLineHeight = EditorLayout.lineHeight
+        style.minimumLineHeight = metrics.lineHeight
+        style.maximumLineHeight = metrics.lineHeight
         style.lineBreakMode = .byClipping
         return style
     }
 
-    static func baseAttributes(paragraphStyle: NSParagraphStyle) -> [NSAttributedString.Key: Any] {
+    static func baseAttributes(paragraphStyle: NSParagraphStyle, metrics: EditorMetrics) -> [NSAttributedString.Key: Any] {
         [
-            .font: NSFont.systemFont(ofSize: 14, weight: .regular),
+            .font: NSFont.systemFont(ofSize: metrics.fontSize, weight: .regular),
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: paragraphStyle
         ]
     }
 
-    static func applySyntaxHighlighting(to textView: NSTextView) {
+    static func applySyntaxHighlighting(to textView: NSTextView, metrics: EditorMetrics) {
         guard !textView.hasMarkedText(),
               let storage = textView.textStorage else { return }
 
         let fullString = storage.string
         let nsString = fullString as NSString
         let fullRange = NSRange(location: 0, length: nsString.length)
-        let style = makeParagraphStyle()
-        let baseAttrs = baseAttributes(paragraphStyle: style)
+        let style = makeParagraphStyle(metrics: metrics)
+        let baseAttrs = baseAttributes(paragraphStyle: style, metrics: metrics)
 
         let selectedRanges = textView.selectedRanges
 
@@ -156,7 +180,7 @@ struct RuleTextView: NSViewRepresentable {
             if trimmedCode.hasPrefix("#") {
                 let headingRange = NSRange(location: substringRange.location, length: codeEndInLine)
                 storage.addAttributes([
-                    .font: NSFont.systemFont(ofSize: 16, weight: .semibold),
+                    .font: NSFont.systemFont(ofSize: metrics.headingFontSize, weight: .semibold),
                     .foregroundColor: NSColor.labelColor
                 ], range: headingRange)
                 lineStart = enclosingRange.upperBound
@@ -261,9 +285,11 @@ struct RuleTextView: NSViewRepresentable {
         weak var textView: RuledNSTextView?
         var lastTabID: UUID?
         var isProgrammaticUpdate = false
+        nonisolated(unsafe) var metrics = EditorMetrics()
 
         init(_ parent: RuleTextView) {
             self.parent = parent
+            self.metrics = EditorMetrics(fontSize: parent.fontSize)
         }
 
         nonisolated func layoutManager(
@@ -274,16 +300,16 @@ struct RuleTextView: NSViewRepresentable {
             in textContainer: NSTextContainer,
             forGlyphRange glyphRange: NSRange
         ) -> Bool {
-            lineFragmentRect.pointee.size.height = EditorLayout.lineHeight
-            lineFragmentUsedRect.pointee.size.height = EditorLayout.lineHeight
-            baselineOffset.pointee = 22.0
+            lineFragmentRect.pointee.size.height = metrics.lineHeight
+            lineFragmentUsedRect.pointee.size.height = metrics.lineHeight
+            baselineOffset.pointee = metrics.baselineOffset
             return true
         }
 
         func textDidChange(_ notification: Notification) {
             guard !isProgrammaticUpdate, let tv = textView else { return }
             if !tv.hasMarkedText() {
-                RuleTextView.applySyntaxHighlighting(to: tv)
+                RuleTextView.applySyntaxHighlighting(to: tv, metrics: metrics)
             }
             parent.text = tv.string
             updateCurrentLine(tv)
@@ -331,10 +357,16 @@ final class RuledScrollView: NSScrollView {
 
 final class RuledNSTextView: NSTextView {
     var activeLineIndex: Int = 0
+    var metrics = EditorMetrics()
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
-        let targetLine = max(0, Int(floor((pt.y - EditorLayout.topPadding) / EditorLayout.lineHeight)))
+        let targetLine = max(0, Int(floor((pt.y - EditorLayout.topPadding) / metrics.lineHeight)))
         let currentLines = self.string.components(separatedBy: "\n").count
 
         if event.clickCount == 1,
@@ -358,7 +390,7 @@ final class RuledNSTextView: NSTextView {
     }
 
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        let caretHeight: CGFloat = 18.0
+        let caretHeight = metrics.caretHeight
         var adjusted = rect
         adjusted.size.height = caretHeight
         adjusted.origin.y = rect.minY + (rect.height - caretHeight) / 2.0
@@ -368,7 +400,7 @@ final class RuledNSTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
 
-        let lineHeight = EditorLayout.lineHeight
+        let lineHeight = metrics.lineHeight
         let topPad = EditorLayout.topPadding
 
         // Draw active line highlight

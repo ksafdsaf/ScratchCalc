@@ -54,18 +54,31 @@ struct SettingsPopoverView: View {
                 .font(.system(size: 13, weight: .semibold))
 
             VStack(alignment: .leading, spacing: 6) {
+                Text("外观主题")
+                    .font(.system(size: 12, weight: .medium))
+                BlueSegmentedControl(
+                    options: AppearanceMode.allCases,
+                    selection: Binding(
+                        get: { appState.settings.appearanceMode },
+                        set: { mode in appState.updateSettings { $0.appearanceMode = mode } }
+                    ),
+                    titleForOption: { $0.displayName }
+                )
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
                 Text("百分比模式")
                     .font(.system(size: 12, weight: .medium))
-                Picker("", selection: Binding(
-                    get: { appState.settings.percentageMode },
-                    set: { mode in appState.updateSettings { $0.percentageMode = mode } }
-                )) {
-                    ForEach(PercentageMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                BlueSegmentedControl(
+                    options: PercentageMode.allCases,
+                    selection: Binding(
+                        get: { appState.settings.percentageMode },
+                        set: { mode in appState.updateSettings { $0.percentageMode = mode } }
+                    ),
+                    titleForOption: { $0.displayName }
+                )
 
                 Text(appState.settings.percentageMode.descriptionText)
                     .font(.system(size: 11))
@@ -73,6 +86,21 @@ struct SettingsPopoverView: View {
             }
 
             Divider()
+
+            HStack {
+                Text("字体大小")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Stepper(
+                    "\(Int(appState.settings.fontSize)) pt",
+                    value: Binding(
+                        get: { Int(appState.settings.fontSize) },
+                        set: { val in appState.updateSettings { $0.fontSize = Double(val) } }
+                    ),
+                    in: 11...24
+                )
+                .font(.system(size: 12))
+            }
 
             HStack {
                 Text("小数位数")
@@ -119,6 +147,42 @@ struct SettingsPopoverView: View {
         }
         .padding(14)
         .frame(width: 280)
+    }
+}
+
+struct BlueSegmentedControl<Option: Identifiable & Equatable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let titleForOption: (Option) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = option == selection
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        selection = option
+                    }
+                }) {
+                    Text(titleForOption(option))
+                        .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5.5)
+                                .fill(isSelected ? Color(nsColor: .systemBlue) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color.primary.opacity(0.08))
+        )
     }
 }
 

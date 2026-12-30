@@ -28,6 +28,7 @@ struct ContentView: View {
                         ),
                         currentLineIndex: $appState.currentLineIndex,
                         tabID: appState.activeTabID,
+                        fontSize: appState.settings.fontSize,
                         scrollSync: uiState.scrollSync,
                         onRegisterTextView: { tv in
                             appState.activeTextView = tv
@@ -36,12 +37,13 @@ struct ContentView: View {
                     .frame(width: geo.size.width * 0.65)
 
                     Rectangle()
-                        .fill(Color.primary.opacity(0.08))
+                        .fill(Color.primary.opacity(0.12))
                         .frame(width: 1)
 
                     ResultsColumnView(
                         results: appState.results,
                         currentLineIndex: appState.currentLineIndex,
+                        fontSize: appState.settings.fontSize,
                         scrollSync: uiState.scrollSync,
                         onCopyLine: { value in
                             appState.copyToClipboard(value)
@@ -55,7 +57,11 @@ struct ContentView: View {
             bottomBar
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .background(WindowAccessor(alwaysOnTop: appState.settings.alwaysOnTop))
+        .background(WindowAccessor(
+            alwaysOnTop: appState.settings.alwaysOnTop,
+            appearanceMode: appState.settings.appearanceMode
+        ))
+        .preferredColorScheme(appState.settings.appearanceMode.colorScheme)
         .overlay(alignment: .bottom) {
             if let toast = appState.toastMessage {
                 Text(toast)

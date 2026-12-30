@@ -4,6 +4,7 @@ import AppKit
 struct ResultsColumnView: NSViewRepresentable {
     let results: [EvaluationResult]
     let currentLineIndex: Int
+    let fontSize: Double
     let scrollSync: ScrollSyncCoordinator
     let onCopyLine: (String) -> Void
 
@@ -24,15 +25,17 @@ struct ResultsColumnView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let canvas = scrollView.documentView as? ResultsCanvasView else { return }
+        let metrics = EditorMetrics(fontSize: fontSize)
         canvas.results = results
         canvas.activeLineIndex = currentLineIndex
+        canvas.metrics = metrics
         canvas.onCopyLine = onCopyLine
 
         let leftDocHeight = scrollSync.leftScrollView?.documentView?.frame.height ?? 0
         let minHeight = max(
             scrollView.contentSize.height,
             leftDocHeight,
-            EditorLayout.topPadding * 2 + CGFloat(max(results.count, 1)) * EditorLayout.lineHeight
+            EditorLayout.topPadding * 2 + CGFloat(max(results.count, 1)) * metrics.lineHeight
         )
         let width = max(scrollView.contentSize.width, 120)
         if abs(canvas.frame.height - minHeight) > 0.5 || abs(canvas.frame.width - width) > 0.5 {
@@ -46,12 +49,18 @@ struct ResultsColumnView: NSViewRepresentable {
 final class ResultsCanvasView: NSView {
     var results: [EvaluationResult] = []
     var activeLineIndex: Int = 0
+    var metrics = EditorMetrics()
     var hoveredLineIndex: Int? = nil
     var onCopyLine: ((String) -> Void)?
 
     private var trackingArea: NSTrackingArea?
 
     override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -71,7 +80,7 @@ final class ResultsCanvasView: NSView {
     private func lineIndex(at point: NSPoint) -> Int? {
         let relY = point.y - EditorLayout.topPadding
         guard relY >= 0 else { return nil }
-        let idx = Int(floor(relY / EditorLayout.lineHeight))
+        let idx = Int(floor(relY / metrics.lineHeight))
         guard idx >= 0 && idx < results.count else { return nil }
         return idx
     }
@@ -107,7 +116,7 @@ final class ResultsCanvasView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let lineHeight = EditorLayout.lineHeight
+        let lineHeight = metrics.lineHeight
         let topPad = EditorLayout.topPadding
 
         // 1. Active line highlight
@@ -142,7 +151,7 @@ final class ResultsCanvasView: NSView {
         path.stroke()
 
         // 4. Draw result texts
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: metrics.resultFontSize, weight: .medium)
         let greenAttrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: EditorLayout.resultGreen

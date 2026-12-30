@@ -1,11 +1,48 @@
 import AppKit
 
+struct EditorMetrics: Equatable {
+    let fontSize: CGFloat
+
+    init(fontSize: Double = 14.0) {
+        self.fontSize = CGFloat(max(11.0, min(24.0, fontSize)))
+    }
+
+    var lineHeight: CGFloat {
+        (fontSize * 2.0 + 6.0).rounded()
+    }
+
+    var baselineOffset: CGFloat {
+        ((lineHeight + fontSize * 0.72) / 2.0).rounded()
+    }
+
+    var caretHeight: CGFloat {
+        (fontSize * 1.28).rounded()
+    }
+
+    var headingFontSize: CGFloat {
+        fontSize + 2.0
+    }
+
+    var resultFontSize: CGFloat {
+        max(10.5, fontSize - 0.5)
+    }
+}
+
 enum EditorLayout {
     static let lineHeight: CGFloat = 34.0
     static let topPadding: CGFloat = 6.0
     static let horizontalPadding: CGFloat = 14.0
 
-    static let ruleLineColor = NSColor.labelColor.withAlphaComponent(0.07)
+    static let ruleLineColor = NSColor(
+        name: nil,
+        dynamicProvider: { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return NSColor.white.withAlphaComponent(0.16)
+            } else {
+                return NSColor.black.withAlphaComponent(0.08)
+            }
+        }
+    )
     static let activeLineHighlightColor = NSColor(
         name: nil,
         dynamicProvider: { appearance in
@@ -17,9 +54,27 @@ enum EditorLayout {
         }
     )
 
-    static let variableBlue = NSColor(red: 0x1A / 255.0, green: 0x73 / 255.0, blue: 0xE8 / 255.0, alpha: 1.0)
+    static let variableBlue = NSColor(
+        name: nil,
+        dynamicProvider: { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return NSColor(red: 0x60 / 255.0, green: 0xA5 / 255.0, blue: 0xFA / 255.0, alpha: 1.0)
+            } else {
+                return NSColor(red: 0x1A / 255.0, green: 0x73 / 255.0, blue: 0xE8 / 255.0, alpha: 1.0)
+            }
+        }
+    )
     static let commentGray = NSColor(red: 0x9A / 255.0, green: 0xA0 / 255.0, blue: 0xA6 / 255.0, alpha: 1.0)
-    static let resultGreen = NSColor(red: 0x18 / 255.0, green: 0x80 / 255.0, blue: 0x38 / 255.0, alpha: 1.0)
+    static let resultGreen = NSColor(
+        name: nil,
+        dynamicProvider: { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return NSColor(red: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0, alpha: 1.0)
+            } else {
+                return NSColor(red: 0x18 / 255.0, green: 0x80 / 255.0, blue: 0x38 / 255.0, alpha: 1.0)
+            }
+        }
+    )
 }
 
 @MainActor
